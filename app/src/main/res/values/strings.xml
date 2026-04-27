@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Müşteri Küresi</string>
+    <string name="customers">Müşteriler</string>
+    <string name="back">Geri</string>
+    <string name="close">Kapat</string>
+    <string name="search_hint">Müşteri ara…</string>
+    <string name="company">Firma</string>
+    <string name="contact">İletişim</string>
+    <string name="phone">Telefon</string>
+    <string name="email">E-posta</string>
+    <string name="address">Adres</string>
+    <string name="notes">Notlar</string>
+    <string name="loading_globe">Dünya yükleniyor…</string>
+    <string name="no_customers_found">Müşteri bulunamadı.</string>
+</resources>

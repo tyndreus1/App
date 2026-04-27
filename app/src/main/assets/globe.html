@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Müşteri Küresi</title>
+<style>
+    html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #0b1020;
+        color: #fff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        overflow: hidden;
+        touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+    #globe {
+        width: 100vw;
+        height: 100vh;
+    }
+    #status {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        text-align: center;
+        padding: 12px;
+        background: rgba(11, 16, 32, 0.85);
+        color: #cfe1ff;
+        font-size: 14px;
+        z-index: 10;
+        pointer-events: none;
+    }
+    #hint {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.45);
+        color: #fff;
+        padding: 8px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        opacity: 0.85;
+        pointer-events: none;
+    }
+</style>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="https://unpkg.com/globe.gl@2.32.4/dist/globe.gl.min.js"></script>
+</head>
+<body>
+<div id="status">Dünya yükleniyor…</div>
+<div id="globe"></div>
+<div id="hint">Parmakla döndür · çift dokun ile yakınlaş</div>
+<script>
+(function () {
+    const statusEl = document.getElementById('status');
+    function setStatus(text, hide) {
+        if (hide) {
+            statusEl.style.display = 'none';
+            return;
+        }
+        statusEl.style.display = 'block';
+        statusEl.textContent = text;
+    }
+
+    // Kotlin → JS payloads land here.
+    let pendingCustomers = null;
+    let countriesData = null;
+    let world = null;
+
+    function postToHost(eventName, payload) {
+        try {
+            if (window.AndroidBridge && typeof window.AndroidBridge[eventName] === 'function') {
+                window.AndroidBridge[eventName](typeof payload === 'string' ? payload : JSON.stringify(payload));
+            }
+        } catch (e) {
+            console.error('host bridge error', e);
+        }
+    }
+
+    function groupByCity(customers) {
+        const map = new Map();
+        for (const c of customers) {
+            const key = c.cityId || (c.city + '|' + c.country);
+            if (!map.has(key)) {
+                map.set(key, {
+                    cityId: key,
+                    city: c.city,
+                    country: c.country,
+                    countryCode: c.countryCode || null,
+                    lat: c.lat,
+                    lng: c.lng,
+                    count: 0
+                });
+            }
+            map.get(key).count += 1;
+        }
+        return Array.from(map.values());
+    }
+
+    function initGlobe() {
+        const container = document.getElementById('globe');
+        world = Globe()(container)
+            .backgroundColor('#0b1020')
+            .globeImageUrl('https://unpkg.com/three-globe@2.31.1/example/img/earth-blue-marble.jpg')
+            .bumpImageUrl('https://unpkg.com/three-globe@2.31.1/example/img/earth-topology.png')
+            .showAtmosphere(true)
+            .atmosphereColor('#7ec8ff')
+            .atmosphereAltitude(0.18)
+            .pointAltitude(0.012)
+            .pointRadius(0.55)
+            .pointColor(() => '#e53935')
+            .pointLabel(d => `<div style="background:rgba(0,0,0,0.7);padding:6px 10px;border-radius:6px;font-size:12px;color:#fff">
+                <b>${d.city}</b> · ${d.country}<br/>${d.count} müşteri
+            </div>`)
+            .onPointClick(d => {
+                postToHost('onCityClicked', { cityId: d.cityId, city: d.city, country: d.country });
+                // Zoom in toward the city
+                world.pointOfView({ lat: d.lat, lng: d.lng, altitude: 0.55 }, 1200);
+            })
+            .polygonAltitude(0.006)
+            .polygonCapColor(() => 'rgba(255,255,255,0.05)')
+            .polygonSideColor(() => 'rgba(255,255,255,0.05)')
+            .polygonStrokeColor(() => 'rgba(255,255,255,0.25)')
+            .polygonLabel(({ properties: p }) => `<div style="background:rgba(0,0,0,0.7);padding:6px 10px;border-radius:6px;font-size:12px;color:#fff">
+                ${p.NAME || p.ADMIN || ''}
+            </div>`)
+            .onPolygonClick((d) => {
+                if (!d || !d.bbox) return;
+                const [west, south, east, north] = d.bbox;
+                const lat = (south + north) / 2;
+                const lng = (west + east) / 2;
+                world.pointOfView({ lat, lng, altitude: 1.1 }, 1200);
+                postToHost('onCountryClicked', {
+                    name: (d.properties && (d.properties.NAME || d.properties.ADMIN)) || '',
+                    iso: (d.properties && (d.properties.ISO_A2 || d.properties.ISO_A3)) || ''
+                });
+            });
+
+        // Smooth auto-rotate until user touches.
+        const controls = world.controls();
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.rotateSpeed = 0.6;
+        controls.zoomSpeed = 0.8;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.35;
+
+        const stopAutoRotate = () => { controls.autoRotate = false; };
+        container.addEventListener('pointerdown', stopAutoRotate, { once: true });
+
+        // Resize handling
+        function resize() {
+            world.width(window.innerWidth);
+            world.height(window.innerHeight);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Country borders dataset (low-res geojson)
+        fetch('https://raw.githubusercontent.com/vasturiano/globe.gl/master/example/datasets/ne_110m_admin_0_countries.geojson')
+            .then(r => r.json())
+            .then(geo => {
+                countriesData = geo;
+                world.polygonsData(geo.features.filter(f => f.properties.ISO_A2 !== 'AQ'));
+                setStatus('', true);
+                postToHost('onGlobeReady', {});
+                if (pendingCustomers) {
+                    applyCustomers(pendingCustomers);
+                    pendingCustomers = null;
+                }
+            })
+            .catch(err => {
+                setStatus('Ülke verisi yüklenemedi (offline?). Pin\'ler yine de çalışır.', false);
+                setTimeout(() => setStatus('', true), 3000);
+                postToHost('onGlobeReady', {});
+                if (pendingCustomers) {
+                    applyCustomers(pendingCustomers);
+                    pendingCustomers = null;
+                }
+            });
+    }
+
+    function applyCustomers(customers) {
+        if (!world) {
+            pendingCustomers = customers;
+            return;
+        }
+        const cities = groupByCity(customers);
+        world.pointsData(cities);
+    }
+
+    // Public API the Kotlin host calls via evaluateJavascript.
+    window.appSetCustomers = function (json) {
+        try {
+            const customers = typeof json === 'string' ? JSON.parse(json) : json;
+            applyCustomers(customers);
+        } catch (e) {
+            console.error('appSetCustomers failed', e);
+        }
+    };
+
+    window.appFlyToCountry = function (iso) {
+        if (!world || !countriesData) return;
+        const f = countriesData.features.find(x => x.properties.ISO_A2 === iso || x.properties.ISO_A3 === iso);
+        if (!f || !f.bbox) return;
+        const [west, south, east, north] = f.bbox;
+        world.pointOfView({ lat: (south + north) / 2, lng: (west + east) / 2, altitude: 1.1 }, 1200);
+    };
+
+    window.appFlyToCity = function (lat, lng) {
+        if (!world) return;
+        world.pointOfView({ lat, lng, altitude: 0.55 }, 1200);
+    };
+
+    window.appResetView = function () {
+        if (!world) return;
+        world.pointOfView({ lat: 20, lng: 10, altitude: 2.5 }, 1000);
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initGlobe);
+    } else {
+        initGlobe();
+    }
+})();
+</script>
+</body>
+</html>
